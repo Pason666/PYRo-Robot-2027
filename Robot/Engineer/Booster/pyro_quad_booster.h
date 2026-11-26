@@ -66,11 +66,12 @@ struct quad_booster_data_ctx_t
     uint8_t internal_reset_count{0};
     uint8_t internal_shoot_data_reset_count{0};
 
-    float launch_delay_timer[3]{220.0f, 220.0f, 220.0f};
+    float launch_delay_timer[5]{220.0f, 220.0f, 220.0f, 220.0f, 220.0f};
     float signal_timer{0};
     float avg_launch_delay{220.0f};
     uint32_t fresh_timer{0};
     uint8_t fire_count{0};
+    bool is_firing{false};  // 发弹中标志位，用于云台数据锁定
 
     float abs_current_fric_mps[4]{};
     float current_fric_mps[4]{};
@@ -172,6 +173,15 @@ class quad_booster_t final
   public:
     // 获取平均发射延迟（毫秒），用于视觉通信
     [[nodiscard]] float get_avg_launch_delay_ms() const { return _ctx.data.avg_launch_delay; }
+
+    // 获取最新一发弹的发射延迟（毫秒）
+    [[nodiscard]] float get_latest_launch_delay_ms() const { return _ctx.data.launch_delay_timer[0]; }
+
+    // 获取发弹信号时间戳（毫秒），用于实时计算发弹经过时间
+    [[nodiscard]] float get_signal_timer_ms() const { return _ctx.data.signal_timer; }
+
+    // 获取发弹中标志位
+    [[nodiscard]] bool is_firing() const { return _ctx.data.is_firing; }
 
     // 获取摩擦轮调试数据
     [[nodiscard]] float get_fric_speed_diff_1() const

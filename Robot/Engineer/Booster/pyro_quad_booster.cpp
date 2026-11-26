@@ -206,8 +206,12 @@ void quad_booster_t::_launch_delay_calculate()
         std::abs(_ctx.data.current_fric_torque[2]) > 2.0f &&
         _ctx.data.fresh_timer > 220)
     {
+        // 滑动窗口向后移动
+        _ctx.data.launch_delay_timer[4] = _ctx.data.launch_delay_timer[3];
+        _ctx.data.launch_delay_timer[3] = _ctx.data.launch_delay_timer[2];
         _ctx.data.launch_delay_timer[2] = _ctx.data.launch_delay_timer[1];
         _ctx.data.launch_delay_timer[1] = _ctx.data.launch_delay_timer[0];
+
         // 放宽延迟时间判定：从 200ms 增加到 500ms
         _ctx.data.launch_delay_timer[0] =
             (dwt_drv_t::get_timeline_ms() - _ctx.data.signal_timer > 500.0f)
@@ -215,12 +219,15 @@ void quad_booster_t::_launch_delay_calculate()
                 : (dwt_drv_t::get_timeline_ms() - _ctx.data.signal_timer +
                    20.0f);
 
-        // 增强稳定性：调整滑动平均权重，降低最新值权重，增加历史数据权重
-        _ctx.data.avg_launch_delay = 0.5f * _ctx.data.launch_delay_timer[0] +
-                                     0.3f * _ctx.data.launch_delay_timer[1] +
-                                     0.2f * _ctx.data.launch_delay_timer[2];
+        // 5个窗口的平均：权重均等 [0.2, 0.2, 0.2, 0.2, 0.2]
+        _ctx.data.avg_launch_delay = 0.2f * _ctx.data.launch_delay_timer[0] +
+                                     0.2f * _ctx.data.launch_delay_timer[1] +
+                                     0.2f * _ctx.data.launch_delay_timer[2] +
+                                     0.2f * _ctx.data.launch_delay_timer[3] +
+                                     0.2f * _ctx.data.launch_delay_timer[4];
         _ctx.data.fresh_timer = 0;
         _ctx.data.fire_count++;
+        _ctx.data.is_firing = false;  // 清除发弹中标志位，弹丸已发出
     }
 }
 

@@ -27,6 +27,7 @@ void quad_booster_t::fsm_active_t::state_ready_t::execute(owner *owner)
         owner->_ctx.data.internal_fire_count = owner->_ctx.cmd->fire_count;
 
         owner->_ctx.data.signal_timer        = dwt_drv_t::get_timeline_ms();
+        owner->_ctx.data.is_firing           = true;  // 设置发弹中标志位
 
         // 板间通信已移除，默认允许射击（不检查热量）
         bool heat_ok = true;

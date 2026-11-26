@@ -63,11 +63,13 @@ float g_debug_imu_pitch_rad = 0.0f;         // IMU Pitch（rad）
 float g_debug_imu_roll_rad = 0.0f;          // IMU Roll（rad）
 
 // ========== 发弹延迟调试 ==========
-float g_debug_shoot_delay_ms = 0.0f;        // 发弹延迟（毫秒）
+float g_debug_shoot_delay_ms = 0.0f;        // 发弹延迟（毫秒）- 平均值
+float g_debug_latest_shoot_delay_ms = 0.0f; // 最新一发的发弹延迟（毫秒）
 float g_debug_fric_speed_diff_1 = 0.0f;    // 摩擦轮1速度差（m/s）
 float g_debug_fric_speed_diff_3 = 0.0f;    // 摩擦轮3速度差（m/s）
 float g_debug_fric_torque_1 = 0.0f;        // 摩擦轮1扭矩（N·m）
 float g_debug_fric_torque_2 = 0.0f;        // 摩擦轮2扭矩（N·m）
+bool g_debug_is_firing = false;            // 发弹中标志位（云台锁定状态）
 // =========================================================
 
 // =========================================================
@@ -96,6 +98,11 @@ static void deps_init();
 
 // ========== Autoaim 相关函数（框架已搭建，待 UART 支持后启用） ==========
 
+// 发弹状态追踪（用于测试）
+static float firing_start_time_ms = 0.0f;
+static float refractory_period_start_ms = 0.0f;  // 不应期开始时间
+constexpr float REFRACTORY_PERIOD_MS = 10.0f;     // 不应期时长 10ms
+
 /**
  * @brief 处理从视觉接收的自瞄数据
  * TODO: 待 UART 通信库添加后启用
@@ -107,6 +114,69 @@ static void aim2mcu_process()
     g_debug_aim_yaw_received = aim2mcu_msg.data.shoot_yaw;
     g_debug_aim_food = aim2mcu_msg.data.food;
     g_debug_aim_fire = aim2mcu_msg.data.fire;
+
+    // 获取 Booster 实例读取发弹延迟
+    pyro::quad_booster_t* booster = get_booster_instance();
+    float current_launch_delay_ms = 220.0f;  // 默认值
+    if (booster != nullptr)
+    {
+        current_launch_delay_ms = booster->get_avg_launch_delay_ms();
+    }
+
+    // 计算发弹经过时间，判断是否在发弹过程中
+    bool is_firing = false;
+    static bool last_is_firing = false;
+
+    // 检查是否在不应期内
+    bool in_refractory = false;
+    if (refractory_period_start_ms > 0.0f)
+    {
+        float refractory_elapsed = pyro::dwt_drv_t::get_timeline_ms() - refractory_period_start_ms;
+        if (refractory_elapsed < REFRACTORY_PERIOD_MS)
+        {
+            in_refractory = true;
+        }
+        else
+        {
+            refractory_period_start_ms = 0.0f;  // 不应期结束
+        }
+    }
+
+    // fire = 1 且上一次 is_firing = 0 且不在不应期，开始锁定
+    if (aim2mcu_msg.data.fire == 1 && !last_is_firing && !in_refractory)
+    {
+        firing_start_time_ms = pyro::dwt_drv_t::get_timeline_ms();
+        is_firing = true;
+    }
+    // 如果已经在锁定中，继续检查超时（不管 fire 的值）
+    else if (last_is_firing && firing_start_time_ms > 0.0f)
+    {
+        float elapsed_time_ms = pyro::dwt_drv_t::get_timeline_ms() - firing_start_time_ms;
+
+        // 判断是否仍在发弹延迟期内（加 20ms 余量）
+        if (elapsed_time_ms < (current_launch_delay_ms + 20.0f))
+        {
+            is_firing = true;
+        }
+        else
+        {
+            firing_start_time_ms = 0.0f;  // 超时，强制解锁
+            refractory_period_start_ms = pyro::dwt_drv_t::get_timeline_ms();  // 开始不应期
+            is_firing = false;
+        }
+    }
+
+    last_is_firing = is_firing;
+
+    // 更新全局调试变量
+    g_debug_is_firing = is_firing;
+
+    // 发弹过程中忽略云台数据更新，但仍然更新开火标志
+    if (is_firing)
+    {
+        auto_fire_flag = aim2mcu_msg.data.fire;
+        return;  // 直接返回，不更新云台目标角度
+    }
 
     // food == 9 表示无目标
     if (aim2mcu_msg.data.food == 9)
@@ -158,9 +228,11 @@ static void mcu2aim_process()
     // 获取 Booster 实例并读取发射延迟
     pyro::quad_booster_t* booster = get_booster_instance();
     float shoot_delay_ms = 0.0f;
+    float latest_shoot_delay_ms = 0.0f;
     if (booster != nullptr)
     {
         shoot_delay_ms = booster->get_avg_launch_delay_ms();
+        latest_shoot_delay_ms = booster->get_latest_launch_delay_ms();
 
         // 更新调试变量：读取摩擦轮数据用于调试延迟检测
         g_debug_fric_speed_diff_1 = booster->get_fric_speed_diff_1();
@@ -171,6 +243,7 @@ static void mcu2aim_process()
 
     // 更新调试变量
     g_debug_shoot_delay_ms = shoot_delay_ms;
+    g_debug_latest_shoot_delay_ms = latest_shoot_delay_ms;
 
     // 填充消息数据（匹配 InputData 结构）
     mcu2aim_msg.data.curr_yaw = yaw_rad;
